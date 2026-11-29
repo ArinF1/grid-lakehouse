@@ -1,0 +1,33 @@
+[project]
+name = "nordic-grid-lakehouse"
+version = "0.1.0"
+description = "Bi-temporal electricity market and weather data for Sweden"
+requires-python = ">=3.12,<3.13"
+dependencies = ["pydantic>=2.11,<3", "httpx>=0.28,<0.29", "tzdata>=2025.2", "defusedxml>=0.7.1,<0.8"]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "nordic_grid"
+
+[dependency-groups]
+dev = ["ruff>=0.11,<1", "mypy>=1.15,<2", "pytest>=8.3,<10", "types-defusedxml"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "docker/smoke.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

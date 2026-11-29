@@ -1,0 +1,105 @@
+name: nordic-grid-lakehouse
+
+x-aws: &aws
+  AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-gridlocal}
+  AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-local-grid-warehouse}
+  AWS_REGION: us-east-1
+
+services:
+  minio:
+    image: bitnamilegacy/minio:2025.7.23-debian-12-r5
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-gridlocal}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local-grid-warehouse}
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: [objects:/bitnami/minio/data]
+    mem_limit: 768m
+
+  minio-init:
+    image: bitnamilegacy/minio-client:2025.7.21-debian-12-r3
+    depends_on: [minio]
+    environment: *aws
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for i in $$(seq 1 60); do
+          if mc alias set grid http://minio:9000 "$$AWS_ACCESS_KEY_ID" "$$AWS_SECRET_ACCESS_KEY"; then
+            exec mc mb --ignore-existing grid/warehouse
+          fi
+          sleep 2
+        done
+        exit 1
+    mem_limit: 128m
+
+  iceberg-rest:
+    image: tabulario/iceberg-rest:1.6.0
+    depends_on:
+      minio-init: {condition: service_completed_successfully}
+    environment:
+      <<: *aws
+      JAVA_TOOL_OPTIONS: "-Xmx384m"
+      CATALOG_URI: jdbc:sqlite:/home/iceberg/catalog.db
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+    volumes: [catalog:/home/iceberg]
+    ports: ["127.0.0.1:8181:8181"]
+    mem_limit: 768m
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.18
+    command:
+      - redpanda
+      - start
+      - --mode
+      - dev-container
+      - --smp
+      - "1"
+      - --memory
+      - 768M
+      - --reserve-memory
+      - 0M
+      - --kafka-addr
+      - internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr
+      - internal://redpanda:9092,external://localhost:19092
+    volumes: [broker:/var/lib/redpanda/data]
+    ports: ["127.0.0.1:19092:19092", "127.0.0.1:9644:9644"]
+    mem_limit: 1200m
+
+  redpanda-console:
+    image: docker.redpanda.com/redpandadata/console:v2.8.5
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    depends_on: [redpanda]
+    ports: ["127.0.0.1:${REDPANDA_CONSOLE_PORT:-18080}:8080"]
+    mem_limit: 256m
+
+  spark-iceberg:
+    build: {context: docker}
+    depends_on: [iceberg-rest]
+    environment: *aws
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        namespaces=http://iceberg-rest:8181/v1/namespaces
+        # Thrift opens a session in grid.default even before the first SQL statement.
+        status=$$(curl -sS -o /dev/null -w '%{http_code}' --retry 15 --retry-connrefused \
+          --retry-delay 2 --max-time 8 -H 'Content-Type: application/json' \
+          -d '{"namespace":["default"]}' "$$namespaces")
+        case "$$status" in
+          200|201|409) curl -fsS "$$namespaces/default" >/dev/null ;;
+          *) echo "Iceberg namespace creation returned HTTP $$status" >&2; exit 1 ;;
+        esac
+        exec /opt/spark/bin/spark-submit --class org.apache.spark.sql.hive.thriftserver.HiveThriftServer2 \
+          spark-internal --hiveconf hive.server2.thrift.bind.host=0.0.0.0
+    working_dir: /tmp
+    volumes: ["./docker/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro"]
+    ports: ["127.0.0.1:10000:10000"]
+    mem_limit: 2560m
+
+volumes:
+  objects:
+  catalog:
+  broker:
