@@ -77,7 +77,8 @@ services:
     mem_limit: 256m
 
   spark-iceberg:
-    build: {context: docker}
+    build: {context: ., dockerfile: docker/Dockerfile}
+    image: nordic-grid-lakehouse-spark-iceberg:local
     depends_on: [iceberg-rest]
     environment: *aws
     entrypoint: ["/bin/sh", "-ec"]
@@ -99,7 +100,23 @@ services:
     ports: ["127.0.0.1:10000:10000"]
     mem_limit: 2560m
 
+  bronze:
+    profiles: [jobs]
+    image: nordic-grid-lakehouse-spark-iceberg:local
+    pull_policy: never
+    depends_on: [iceberg-rest, redpanda]
+    environment: *aws
+    entrypoint: ["/opt/spark/bin/spark-submit", "--driver-memory", "768m"]
+    working_dir: /opt/grid
+    volumes:
+      - ./docker/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./src:/opt/grid/src:ro
+      - ./docker:/opt/grid/docker:ro
+      - checkpoints:/opt/grid/state
+    mem_limit: 1536m
+
 volumes:
+  checkpoints:
   objects:
   catalog:
   broker:

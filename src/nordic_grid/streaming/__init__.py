@@ -1,1 +1,3 @@
-"""Reserved for Phase 2."""
+"""Local replay ingestion into Bronze Iceberg tables."""
+
+TOPIC = "grid-assertions"

@@ -1,6 +1,6 @@
 # Nordic Grid Lakehouse
 
-Phase 1 of a Swedish electricity market lakehouse. Inspect real reserve and weather data, replay settlement corrections without credentials, or start a local Iceberg catalog, Spark Thrift Server and Kafka-compatible broker. See [the architecture](ARCHITECTURE.md) for the revision contract and planned data flow.
+A Swedish electricity market lakehouse. Phase 1 provides the source adapters, UTC revision contract and local services. Phase 2 ingests assertions into Bronze Iceberg tables through Redpanda or a batch job. [Architecture and revision contract](ARCHITECTURE.md)
 
 ## Run locally
 
@@ -15,11 +15,39 @@ uv run --locked pytest
 docker compose config --quiet
 docker compose up -d --build
 uv run --locked python docker/smoke.py
-uv run --locked python -m nordic_grid.ingestion.replay_fixtures
+uv run --locked python -m nordic_grid.streaming.producer
+docker compose run --rm bronze src/nordic_grid/streaming/bronze.py stream
+docker compose run --rm bronze src/nordic_grid/streaming/bronze.py batch
+uv run --locked python docker/e2e.py
 docker compose down
 ```
 
-The commands work in PowerShell and POSIX shells. GNU Make equivalents are `make setup check up smoke replay down` (run in that order). The first build downloads the Spark base image, Python and two Iceberg JARs. Smoke checks verify the warehouse bucket, Kafka metadata, catalog config and a Thrift SQL catalog query. MinIO Console uses localhost port 9001, Redpanda Console defaults to 18080 and host Kafka clients use localhost:19092. Local defaults are in [.env.example](.env.example). Copy it to `.env` to override them. Ordinary teardown preserves the volumes.
+Run these commands in PowerShell or a POSIX shell. The first build downloads Spark, Python, the Iceberg and Kafka connector JARs, and the locked Python runtime dependencies. The smoke check covers the warehouse bucket, Kafka metadata, catalog config and a Thrift SQL catalog query. MinIO Console uses localhost port 9001, Redpanda Console defaults to 18080 and host Kafka clients use localhost:19092. Copy the local defaults to `.env` to override them. Ordinary teardown preserves the volumes. [Local defaults](.env.example)
+
+## Bronze ingestion
+
+The producer publishes all 31 fixture assertions in receipt order to partition 0 of `grid-assertions`, using each `record_hash` as the Kafka message key. The stream drains the available offsets in micro-batches of up to eight records and exits. Repeating the command resumes from the named checkpoint volume. To keep consuming new messages, run one following stream per checkpoint.
+
+```sh
+docker compose run --rm bronze src/nordic_grid/streaming/bronze.py stream --follow
+```
+
+The batch command above reads the same fixtures directly. To load your own newline-delimited GridRecord JSON, place `assertions.jsonl` in the current directory and mount it read-only.
+
+```sh
+docker compose run --rm -v "./assertions.jsonl:/tmp/assertions.jsonl:ro" bronze src/nordic_grid/streaming/bronze.py batch --input /tmp/assertions.jsonl
+```
+
+Both writers validate the contract and merge by hash into `grid.bronze.<source>`. Each source's table is created on first use. Repeated hashes within a batch contribute the earliest receipt in that batch. A previously stored hash keeps its original receipt. Distinct revisions keep their own rows, with UTC timestamps and fixed-point values. Small micro-batches and a 64 KiB target produce small Parquet files for the replay.
+
+With the stack running after ingestion, compare the row count with the distinct hash count, then inspect the settlement revisions in receipt order. A fixture-only table has 31 rows and 31 hashes.
+
+```sh
+docker compose exec -T spark-iceberg /opt/spark/bin/beeline -u jdbc:hive2://localhost:10000/default -e "SELECT COUNT(*) AS rows, COUNT(DISTINCT record_hash) AS hashes FROM grid.bronze.entsoe"
+docker compose exec -T spark-iceberg /opt/spark/bin/beeline -u jdbc:hive2://localhost:10000/default -e "SELECT revision_type, value, asserted_at_utc, ingested_at_utc FROM grid.bronze.entsoe WHERE bidding_zone='SE3' AND metric='imbalance_price' ORDER BY ingested_at_utc"
+```
+
+The Docker end-to-end check uses a fresh topic, namespace and checkpoint. It publishes the full fixture twice, seeds Bronze with two receipts for one hash, drains the stream, replays the batch and restarts the stream. It compares all stored fields with the 31 original assertions, checks data file sizes and removes its test data.
 
 ## Sources
 
