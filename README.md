@@ -1,6 +1,6 @@
 # Nordic Grid Lakehouse
 
-A Swedish electricity market lakehouse. Phase 1 provides the source adapters, UTC revision contract and local services. Phase 2 ingests assertions into Bronze Iceberg tables through Redpanda or a batch job. [Architecture and revision contract](ARCHITECTURE.md)
+A Swedish electricity market lakehouse. Phase 1 provides the source adapters, UTC revision contract and local services. Phase 2 ingests assertions into Bronze Iceberg tables through Redpanda or a batch job. Phase 3 builds a Silver history queryable by source publication or lakehouse receipt time. [Architecture and revision contract](ARCHITECTURE.md)
 
 ## Run locally
 
@@ -48,6 +48,53 @@ docker compose exec -T spark-iceberg /opt/spark/bin/beeline -u jdbc:hive2://loca
 ```
 
 The Docker end-to-end check uses a fresh topic, namespace and checkpoint. It publishes the full fixture twice, seeds Bronze with two receipts for one hash, drains the stream, replays the batch and restarts the stream. It compares all stored fields with the 31 original assertions, checks data file sizes and removes its test data.
+
+## Silver revision history
+
+From the repository root in PowerShell, start the catalog, MinIO and Thrift. The batch command loads the fixture into Bronze and is safe to repeat. Run the Silver job after each Bronze load.
+
+```powershell
+docker compose up -d --build spark-iceberg
+docker compose run --rm --no-deps bronze src/nordic_grid/streaming/bronze.py batch
+docker compose run --rm silver
+```
+
+`grid.silver.assertions` holds one row per distinct assertion across all available Bronze sources. To reconstruct what the source had published by T, filter on `asserted_at_utc <= T`. To reconstruct what the lakehouse had received by T, filter on `ingested_at_utc <= T`. Apply the cutoff **before** ranking. Rank 1 contains the latest eligible publication for each series and delivery interval. Tied payloads share a rank and each has `ordering_conflict = true`. All timestamps below are UTC. [Ranking SQL](sql/silver_revisions.sql)
+
+The following commands query the stored SE3 fixture through Spark Thrift. The history query includes all ranks. The receipt examples also show every eligible row, so a late preliminary cannot hide behind a higher-ranked final.
+
+```powershell
+$ranked = Get-Content -Raw .\sql\silver_revisions.sql
+function Read-Settlement([string]$cutoff, [switch]$Latest) {
+    $winner = if ($Latest) { 'WHERE revision_rank = 1' } else { '' }
+    $sql = @"
+WITH eligible AS (
+    SELECT * FROM grid.silver.assertions
+    WHERE source = 'entsoe' AND bidding_zone = 'SE3' AND metric = 'imbalance_price'
+      AND series = 'A04' AND event_start_utc = TIMESTAMP '2025-10-26 01:00:00'
+      AND event_end_utc = TIMESTAMP '2025-10-26 01:15:00' AND ($cutoff)
+), ranked AS ($ranked)
+SELECT revision_type, source_revision, value, unit, asserted_at_utc, ingested_at_utc,
+       revision_rank, ordering_conflict
+FROM ranked $winner ORDER BY revision_rank, record_hash
+"@
+    docker compose exec -T spark-iceberg /opt/spark/bin/beeline -u jdbc:hive2://localhost:10000/default --outputformat=tsv2 -e $sql
+}
+Read-Settlement 'TRUE'
+Read-Settlement 'TRUE' -Latest
+Read-Settlement "asserted_at_utc <= TIMESTAMP '2025-10-27 00:00:00'" -Latest
+Read-Settlement "ingested_at_utc <= TIMESTAMP '2025-10-27 00:00:00'"
+Read-Settlement "ingested_at_utc <= TIMESTAMP '2025-10-28 02:00:00'"
+```
+
+After both receipts, the current price is the final **63.82 EUR/MWh**. At midnight on October 27 the source had published the preliminary **66.36 EUR/MWh**, and the lakehouse had received zero rows. By 02:00 on October 28 the lakehouse had received only the final. The preliminary arrived at 03:10.
+
+To reproduce the arrivals separately, run the acceptance check against the running stack. It creates fresh Bronze and Silver namespaces, loads the final, runs Silver, then loads the preliminary and runs Silver again. It checks the stored fields and both clocks through a separate Thrift session after each merge, repeats Silver on unchanged Bronze, compares the results and removes its test tables.
+
+```powershell
+uv sync --locked
+uv run --locked python docker/e2e_silver.py
+```
 
 ## Sources
 

@@ -100,7 +100,7 @@ services:
     ports: ["127.0.0.1:10000:10000"]
     mem_limit: 2560m
 
-  bronze:
+  bronze: &spark-job
     profiles: [jobs]
     image: nordic-grid-lakehouse-spark-iceberg:local
     pull_policy: never
@@ -114,6 +114,11 @@ services:
       - ./docker:/opt/grid/docker:ro
       - checkpoints:/opt/grid/state
     mem_limit: 1536m
+
+  silver:
+    <<: *spark-job
+    depends_on: [iceberg-rest]
+    command: ["src/nordic_grid/silver.py"]
 
 volumes:
   checkpoints:

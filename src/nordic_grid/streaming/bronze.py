@@ -1,6 +1,9 @@
 """Batch and checkpointed Kafka ingestion for the local Spark/Iceberg stack."""
 
 import argparse
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from pyspark.sql import DataFrame, Row, SparkSession, Window
@@ -26,17 +29,30 @@ def validated_row(row: Row) -> dict[str, object]:
     return record.model_dump() | {"revision_type": record.revision_type.value}
 
 
-def merge_records(messages: DataFrame, namespace: str = "bronze") -> None:
+def namespace_name(name: str) -> str:
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        raise ValueError("expected a lowercase catalog namespace")
+    return name
+
+
+@contextmanager
+def writer_lock() -> Iterator[None]:
     import fcntl  # Both local Docker writer paths share the same Linux volume.
 
+    with (STATE / "writer.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def merge_records(messages: DataFrame, namespace: str = "bronze") -> None:
+    namespace_name(namespace)
     spark = messages.sparkSession
     records = spark.createDataFrame(messages.rdd.map(validated_row), SCHEMA).cache()
     order = Window.partitionBy("record_hash").orderBy("ingested_at_utc")
     try:
         sources = records.select("source").distinct().collect()
         # Serialize insert-only merges, including two first writes into an empty table.
-        with (STATE / "writer.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with writer_lock():
             spark.sql(f"CREATE NAMESPACE IF NOT EXISTS grid.{namespace}")
             for (source,) in sources:
                 table = f"grid.{namespace}.{source}"
@@ -102,15 +118,15 @@ def stream(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
-    modes.add_parser("batch").add_argument(
-        "--input", help="GridRecord JSON lines path inside Spark"
-    )
+    batch_parser = modes.add_parser("batch")
+    batch_parser.add_argument("--input", help="GridRecord JSON lines path inside Spark")
+    batch_parser.add_argument("--namespace", type=namespace_name, default="bronze")
     modes.add_parser("stream").add_argument("--follow", action="store_true")
     args = parser.parse_args()
     spark = SparkSession.builder.appName("grid-bronze").getOrCreate()
     try:
         if args.mode == "batch":
-            batch(spark, args.input)
+            batch(spark, args.input, args.namespace)
         else:
             stream(spark, follow=args.follow).awaitTermination()
     finally:

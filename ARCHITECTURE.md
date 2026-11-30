@@ -1,6 +1,6 @@
 # Nordic Grid Lakehouse
 
-Phase 1 supplies the source adapters, a shared assertion contract and a local Spark SQL endpoint. Phase 2 writes Bronze through a shared batch and streaming merge. Dashed arrows show planned modeling work.
+Phase 1 supplies the source adapters, a shared assertion contract and a local Spark SQL endpoint. Phase 2 writes Bronze through a shared batch and streaming merge. Phase 3 merges the available Bronze sources into one Silver revision history. The dashed arrow shows planned modeling work.
 
 ```mermaid
 flowchart LR
@@ -8,7 +8,7 @@ flowchart LR
     C -->|batch| B["Bronze · source assertions"]
     C -->|producer| R["Redpanda"]
     R -->|Spark micro-batches| B
-    B -. Spark MERGE .-> S["Silver · bi-temporal revision history"]
+    B -->|Spark MERGE| S["Silver · bi-temporal revision history"]
     S -. dbt via Spark Thrift .-> G["Gold · error, imbalance and congestion marts"]
     T["Spark SQL / Thrift"] --> K["Iceberg REST catalog · SQLite"]
     T --> M["MinIO · warehouse"]
@@ -19,4 +19,8 @@ flowchart LR
 
 **Replay and deduplication.** A SHA-256 fingerprint covers the canonical series key, assertion timestamp, source revision, revision type, decimal value, unit and quality. Receipt time is excluded. Reading the same assertion again yields the same hash. Replay delivers a final settlement before a delayed preliminary one for the same interval. Both ingestion paths validate each record and use one insert-only Iceberg MERGE per source. The local jobs share a volume-backed writer lock so overlapping merges see each other's commits. Spark checkpoints Kafka offsets after the micro-batch succeeds. A retry of a partially completed batch matches the committed hashes.
 
-**Local footprint.** Thrift runs in `local[2]` mode. A separate on-demand Spark job uses the same image, REST catalog and MinIO warehouse, with a 1536 MiB container limit. Thrift startup ensures the Iceberg namespace `grid.default` exists for the first JDBC session. The REST service keeps catalog pointers in SQLite. Named volumes persist objects, catalog state, broker data and streaming checkpoints across restarts. Host ports bind to loopback. The later Azure, Dagster, dbt and benchmark directories are reserved.
+**Silver storage.** An on-demand PySpark job reads the existing ENTSO-E, SMHI and SvK tables in `grid.bronze`. Under the shared local writer lock, one insert-only Iceberg MERGE copies missing hashes into `grid.silver.assertions`. The table uses the Bronze contract, including both UTC clocks, the half-open delivery interval, source revision, revision type, unit, quality and `DECIMAL(36,12)` value. A replay retains the original Bronze receipt. A full scan on each run also picks up assertions for older delivery intervals.
+
+**As-of queries.** The stored rows are immutable. Readers first select the assertions eligible at the requested instant. Source time includes every publication through that instant, including assertions delivered to the lakehouse later. Receipt time includes only rows received through that instant. Within that selection, `DENSE_RANK` partitions by `(source, bidding_zone, metric, series, event_start_utc, event_end_utc)` and orders by `asserted_at_utc DESC, source_revision DESC`. Rank 1 answers the latest-value question. A count over the same key and ordering fields marks every member of a tie as a conflict, including ties at historical ranks. Computing both windows after filtering keeps future receipts from influencing a historical answer. [Ranking SQL](sql/silver_revisions.sql)
+
+**Local footprint.** Thrift runs in `local[2]` mode. The on-demand Spark jobs use the same image, REST catalog and MinIO warehouse, with a 1536 MiB container limit per job. Thrift startup ensures the Iceberg namespace `grid.default` exists for the first JDBC session. The REST service keeps catalog pointers in SQLite. Named volumes persist objects, catalog state, broker data and streaming checkpoints across restarts. Host ports bind to loopback. The later Azure, Dagster, dbt and benchmark directories are reserved.
