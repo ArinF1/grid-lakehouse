@@ -13,5 +13,8 @@ __pycache__/
 .uv-cache/
 dist/
 build/
+dbt_project/target/
+dbt_project/logs/
+dbt_project/.user.yml
 *.egg-info/
 .coverage

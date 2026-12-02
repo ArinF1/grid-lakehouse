@@ -1,6 +1,7 @@
 """ENTSO-E Transparency Platform. One zone, product and UTC window per request."""
 
 import re
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -42,6 +43,10 @@ DOCUMENTS = {
     Product.PRICE: "A85",
     Product.VOLUME: "A86",
 }
+
+
+class PublicationAheadOfReceipt(SourceError):
+    """A fresh response can resolve a subsecond difference between server and client clocks."""
 
 
 def documents(content: bytes) -> Iterator[bytes]:
@@ -139,6 +144,10 @@ def parse_document(
     if doc.findtext("controlArea_Domain.mRID", area) != area:
         raise SourceError("unexpected ENTSO-E control area")
     published = as_utc(datetime.fromisoformat(required(doc, "createdDateTime")))
+    if published > received:
+        if published - received <= timedelta(seconds=1):
+            raise PublicationAheadOfReceipt("ENTSO-E publication is ahead of local receipt")
+        raise SourceError("ENTSO-E publication is over a second ahead of local receipt")
     revision = int(required(doc, "revisionNumber"))
     stage = Revision.INTRADAY
     if product in (Product.DAY_AHEAD, Product.FORECAST):
@@ -243,10 +252,17 @@ def fetch(
     if not settings.entsoe_api_key or not settings.entsoe_api_key.get_secret_value().strip():
         raise ValueError("ENTSOE_API_KEY is required for live mode")
     params["securityToken"] = settings.entsoe_api_key.get_secret_value()
-    response = get(client, "https://web-api.tp.entsoe.eu/api", params)
-    received = datetime.now(UTC)
-    return [
-        record
-        for xml in documents(response.content)
-        for record in parse_document(xml, product, zone, peer, start, end, received)
-    ]
+    for attempt in range(3):
+        response = get(client, "https://web-api.tp.entsoe.eu/api", params)
+        received = datetime.now(UTC)
+        try:
+            return [
+                record
+                for xml in documents(response.content)
+                for record in parse_document(xml, product, zone, peer, start, end, received)
+            ]
+        except PublicationAheadOfReceipt:
+            if attempt == 2:
+                raise
+            time.sleep(0.5)
+    raise AssertionError("unreachable")

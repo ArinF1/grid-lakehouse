@@ -1,0 +1,16 @@
+nordic_grid:
+  target: replay
+  outputs:
+    replay: &local
+      type: spark
+      method: thrift
+      host: spark-iceberg
+      port: 10000
+      user: dbt
+      schema: gold
+      threads: 1
+      connect_retries: 3
+      connect_timeout: 5
+    live:
+      <<: *local
+      schema: gold_live

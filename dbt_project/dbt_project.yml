@@ -1,0 +1,8 @@
+name: nordic_grid
+version: '1.0'
+config-version: 2
+profile: nordic_grid
+models:
+  nordic_grid:
+    +materialized: table
+    +file_format: iceberg

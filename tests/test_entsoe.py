@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from io import BytesIO
 from zipfile import ZipFile
 
@@ -134,6 +134,33 @@ def test_acknowledgement_is_visible():
     ) as c:
         with pytest.raises(SourceError, match="999"):
             fetch(c, Product.DAY_AHEAD, "SE1", START, END, settings=LIVE)
+
+
+def test_clock_skew_retries_with_a_fresh_response(monkeypatch):
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return START
+
+    monkeypatch.setattr("nordic_grid.ingestion.entsoe_client.datetime", FixedClock)
+    calls = 0
+
+    def handler(req):
+        nonlocal calls
+        calls += 1
+        published = START + timedelta(milliseconds=800) if calls == 1 else START
+        xml = f"""<MarketDocument><type>A44</type><revisionNumber>1</revisionNumber>
+          <createdDateTime>{published.isoformat()}</createdDateTime>
+          <TimeSeries><currency_Unit.name>EUR</currency_Unit.name>
+          <price_Measure_Unit.name>MWH</price_Measure_Unit.name><Period><timeInterval>
+          <start>{START.isoformat()}</start><end>{END.isoformat()}</end></timeInterval>
+          <resolution>PT15M</resolution><Point><position>1</position><price.amount>{calls}</price.amount>
+          </Point></Period></TimeSeries></MarketDocument>"""
+        return httpx.Response(200, content=xml)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        (row,) = fetch(client, Product.DAY_AHEAD, "SE3", START, END, settings=LIVE)
+    assert calls == 2 and row.value == 2 and row.asserted_at_utc == row.ingested_at_utc == START
 
 
 def test_foreign_control_area_is_rejected():

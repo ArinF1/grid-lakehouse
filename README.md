@@ -1,6 +1,6 @@
 # Nordic Grid Lakehouse
 
-A Swedish electricity market lakehouse. Phase 1 provides the source adapters, UTC revision contract and local services. Phase 2 ingests assertions into Bronze Iceberg tables through Redpanda or a batch job. Phase 3 builds a Silver history queryable by source publication or lakehouse receipt time. [Architecture and revision contract](ARCHITECTURE.md)
+A Swedish electricity market lakehouse. Bronze collects source assertions, Silver preserves their revision history, and Gold turns that history into reports on forecast error, imbalance settlements and price differences across borders. [Architecture and revision contract](ARCHITECTURE.md)
 
 ## Run locally
 
@@ -95,6 +95,36 @@ To reproduce the arrivals separately, run the acceptance check against the runni
 uv sync --locked
 uv run --locked python docker/e2e_silver.py
 ```
+
+## Gold market reports (Phase 4)
+
+From the repository root in PowerShell, run the **Silver revision history** commands above to load the replay. Build the local dbt client once, then build the Gold Iceberg tables and test them against the fixture.
+
+```powershell
+docker compose build gold
+docker compose run --rm --no-deps gold build --vars 'check_replay: true'
+```
+
+| Report in `grid.gold` | What a row tells you |
+|---|---|
+| `generation_forecast_error` | Generation forecast and actual in MW for the same zone, production type and UTC interval. Signed error is actual minus forecast. Only forecasts published by delivery start qualify. |
+| `imbalance` | Latest settlement price or volume, with its product or direction, original unit, revision type and publication time. |
+| `border_congestion` | Physical flow in MW and destination minus origin day-ahead price in EUR/MWh. A spread measures price separation. Establishing a binding network constraint also requires capacity or constraint data. |
+
+These are retrospective reports. Missing or incompatible inputs give null measurements. If distinct payloads tie for latest, Gold flags the ambiguity and leaves the affected value null. Silver retains each candidate. The border report also flags multiple auctions for a zone and interval. It compares exact delivery intervals. Silver's receipt-time query remains the entry point for a decision-time replay.
+
+### Load a live hour
+
+Set `REPLAY_MODE=false` and `ENTSOE_API_KEY` in the Git-ignored root `.env`. With Spark Thrift running, the following commands fetch one hour from ENTSO-E, load it into separate `bronze_live` and `silver_live` namespaces, and build the reports in `grid.gold_live`. The loader requests SE3 prices, generation forecasts and actuals, imbalance prices and volumes, the SE3-to-SE4 physical flow, and the SE4 comparison price. The argument is the beginning of a UTC hour. SMHI and SvK have public APIs. The market reports use ENTSO-E.
+
+```powershell
+uv sync --locked
+uv run --locked --env-file .env python docker/load_live_hour.py 2026-11-30T12:00:00Z
+docker compose run --rm --no-deps gold build --target live
+docker compose exec -T spark-iceberg /opt/spark/bin/beeline -u jdbc:hive2://localhost:10000/default --outputformat=tsv2 -e "SELECT event_start_utc, origin, destination, flow_mw, spread_eur_mwh FROM grid.gold_live.border_congestion ORDER BY event_start_utc"
+```
+
+ENTSO-E can stamp a downloaded historical forecast document with its retrieval-day creation time. A historical download alone then cannot establish that the forecast was available before delivery. The report keeps the actual and leaves the forecast and error null. Collect forecast publications before delivery to build evidence for this comparison.
 
 ## Sources
 

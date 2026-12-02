@@ -120,6 +120,12 @@ services:
     depends_on: [iceberg-rest]
     command: ["src/nordic_grid/silver.py"]
 
+  gold:
+    profiles: [jobs]
+    build: ./dbt_project
+    depends_on: [spark-iceberg]
+    volumes: ["./dbt_project:/project"]
+
 volumes:
   checkpoints:
   objects:

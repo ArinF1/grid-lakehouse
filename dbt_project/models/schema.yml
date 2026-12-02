@@ -1,0 +1,15 @@
+version: 2
+sources:
+  - name: silver
+    schema: "{{ 'silver_live' if target.name == 'live' else 'silver' }}"
+    tables:
+      - name: assertions
+models:
+  - name: market_inputs
+    description: Latest eligible ENTSO-E publication per full series key. A tied ordering group has a null value and its candidate count.
+  - name: generation_forecast_error
+    description: Actual minus forecast in MW, matched by production type and exact delivery interval. Forecasts must have been published by delivery start.
+  - name: imbalance
+    description: Latest settlement price or volume by its own product and direction, with source revision and unit.
+  - name: border_congestion
+    description: Physical flow in MW and destination minus origin day-ahead price in EUR/MWh for the same delivery interval. The spread is an indicator of market separation.
