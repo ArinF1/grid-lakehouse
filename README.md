@@ -107,11 +107,11 @@ docker compose run --rm --no-deps gold build --vars 'check_replay: true'
 
 | Report in `grid.gold` | What a row tells you |
 |---|---|
-| `generation_forecast_error` | Generation forecast and actual in MW for the same zone, production type and UTC interval. Signed error is actual minus forecast. Only forecasts published by delivery start qualify. |
+| `generation_forecast_error` | Latest actual minus the forecast available at delivery start, in MW, for the same source, zone, production type and UTC interval. Both publication and receipt must be at or before that interval's start. |
 | `imbalance` | Latest settlement price or volume, with its product or direction, original unit, revision type and publication time. |
 | `border_congestion` | Physical flow in MW and destination minus origin day-ahead price in EUR/MWh. A spread measures price separation. Establishing a binding network constraint also requires capacity or constraint data. |
 
-These are retrospective reports. Missing or incompatible inputs give null measurements. If distinct payloads tie for latest, Gold flags the ambiguity and leaves the affected value null. Silver retains each candidate. The border report also flags multiple auctions for a zone and interval. It compares exact delivery intervals. Silver's receipt-time query remains the entry point for a decision-time replay.
+Missing or incompatible inputs give null measurements. If distinct eligible payloads tie for latest, Gold flags the ambiguity and leaves the affected value null. Silver retains each candidate, including forecasts received after delivery started. The border report also flags multiple auctions for a zone and interval. It compares exact delivery intervals.
 
 ### Load a live hour
 
@@ -125,6 +125,62 @@ docker compose exec -T spark-iceberg /opt/spark/bin/beeline -u jdbc:hive2://loca
 ```
 
 ENTSO-E can stamp a downloaded historical forecast document with its retrieval-day creation time. A historical download alone then cannot establish that the forecast was available before delivery. The report keeps the actual and leaves the forecast and error null. Collect forecast publications before delivery to build evidence for this comparison.
+
+## Schedule live delivery hours (Phase 5)
+
+From the repository root in PowerShell, start Docker Desktop's Linux engine and set `ENTSOE_API_KEY` in the ignored root `.env`. Compose gives the key to Dagster at runtime. Start the stack and open the UI:
+
+```powershell
+docker compose up -d --build dagster
+Start-Process 'http://localhost:3000'
+```
+
+In the UI, **Automation** shows schedule ticks and **Runs** shows queued, successful and failed runs. On a fresh instance both schedules start paused. Enable them and inspect their status:
+
+```powershell
+docker compose exec -T dagster dagster schedule start -m nordic_grid.orchestration --start-all
+docker compose exec -T dagster dagster schedule list -m nordic_grid.orchestration
+```
+
+At **:45 UTC**, `forecast_schedule` captures the next hour's SE3 generation forecast into live Bronze and Silver. At **:15 UTC**, `reconciliation_schedule` refreshes the hour that ended 15 minutes earlier, then rebuilds all four live Gold tables. The adapter requests actual generation, both zonal day-ahead prices, SE3-to-SE4 physical flow, and SE3 imbalance prices and volumes. An explicit no-data response for a product leaves its inputs missing. A capture with zero forecasts is a failed run. An API error also appears as a failed run.
+
+To pause schedules independently:
+
+```powershell
+docker compose exec -T dagster dagster schedule stop -m nordic_grid.orchestration forecast_schedule
+docker compose exec -T dagster dagster schedule stop -m nordic_grid.orchestration reconciliation_schedule
+```
+
+To capture the upcoming hour manually or revisit a completed hour after delayed actuals or settlements, submit a single UTC partition. Each backfill command queues one run. Wait for success in **Runs** before querying its output.
+
+```powershell
+$upcoming = [datetime]::UtcNow.AddHours(1).ToString('yyyy-MM-dd-HH:00')
+docker compose exec -T dagster dagster job backfill -m nordic_grid.orchestration -j capture_forecast --partitions $upcoming --noprompt
+$hour = '2026-11-30-12:00'
+docker compose exec -T dagster dagster job backfill -m nordic_grid.orchestration -j reconcile_delivery --partitions $hour --noprompt
+```
+
+Inspect the capture clocks in Silver and the chosen hour's comparison in Gold. All timestamps are UTC. A null error can be revisited by running reconciliation again. A later receipt cannot retroactively qualify a forecast.
+
+```powershell
+function Read-GridSql([string]$sql) {
+    docker compose exec -T spark-iceberg /opt/spark/bin/beeline -u jdbc:hive2://localhost:10000/default --outputformat=tsv2 -e $sql
+}
+$start = [datetime]::ParseExact($upcoming, 'yyyy-MM-dd-HH:mm', $null).ToString('yyyy-MM-dd HH:mm:ss')
+Read-GridSql "SELECT series, event_start_utc, asserted_at_utc, ingested_at_utc, value FROM grid.silver_live.assertions WHERE bidding_zone='SE3' AND metric='generation_forecast' AND event_start_utc >= TIMESTAMP '$start' AND event_start_utc < TIMESTAMP '$start' + INTERVAL 1 HOUR ORDER BY event_start_utc, series, asserted_at_utc"
+$start = [datetime]::ParseExact($hour, 'yyyy-MM-dd-HH:mm', $null).ToString('yyyy-MM-dd HH:mm:ss')
+Read-GridSql "SELECT series, event_start_utc, forecast_mw, actual_mw, error_mw, ordering_conflict FROM grid.gold_live.generation_forecast_error WHERE bidding_zone='SE3' AND event_start_utc >= TIMESTAMP '$start' AND event_start_utc < TIMESTAMP '$start' + INTERVAL 1 HOUR ORDER BY event_start_utc, series"
+```
+
+For the next tick, keep the computer awake with internet access, Docker's Linux engine running, and the `dagster`, `spark-iceberg`, `iceberg-rest` and `minio` services up. The browser and PowerShell can close. The Dagster home volume holds run history, logs and schedule state across restarts. Ordinary `docker compose down` preserves named volumes. A missed pre-delivery capture cannot be reconstructed from a later download.
+
+To reproduce the fixture check, start the stack above and run:
+
+```powershell
+docker compose run --rm --no-deps -T --entrypoint /opt/grid/.venv/bin/python -e ENTSOE_API_KEY= dagster /opt/grid/docker/e2e_dagster.py
+```
+
+The check runs both partitioned jobs in temporary replay namespaces, injects fixed arrivals, queries Gold over Thrift before and after the delayed actual, repeats reconciliation, and checks the Silver hashes. It removes its temporary tables afterward.
 
 ## Sources
 

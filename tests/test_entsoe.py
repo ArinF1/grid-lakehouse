@@ -136,6 +136,17 @@ def test_acknowledgement_is_visible():
             fetch(c, Product.DAY_AHEAD, "SE1", START, END, settings=LIVE)
 
 
+@pytest.mark.parametrize("status", [200, 400])
+def test_unavailable_product_can_be_revisited(status):
+    xml = b"""<Acknowledgement_MarketDocument xmlns="urn:test"><Reason><code>999</code>
+    <text>No matching data found for this request</text></Reason>
+    </Acknowledgement_MarketDocument>"""
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda req: httpx.Response(status, content=xml))
+    ) as client:
+        assert fetch(client, Product.ACTUAL, "SE3", START, END, settings=LIVE) == []
+
+
 def test_clock_skew_retries_with_a_fresh_response(monkeypatch):
     class FixedClock(datetime):
         @classmethod

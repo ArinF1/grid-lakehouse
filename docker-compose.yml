@@ -126,7 +126,32 @@ services:
     depends_on: [spark-iceberg]
     volumes: ["./dbt_project:/project"]
 
+  dagster:
+    profiles: [scheduling]
+    build:
+      context: .
+      dockerfile: dagster_project/Dockerfile
+      additional_contexts:
+        spark: service:spark-iceberg
+    depends_on: [spark-iceberg]
+    environment:
+      <<: *aws
+      REPLAY_MODE: "false"
+      ENTSOE_API_KEY: ${ENTSOE_API_KEY:-}
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - dagster_home:/opt/dagster
+      - ./dagster_project/dagster.yaml:/opt/dagster/dagster.yaml:ro
+      - ./src:/opt/grid/src:ro
+      - ./docker:/opt/grid/docker:ro
+      - ./docker/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - checkpoints:/opt/grid/state
+      - ./dbt_project:/project:ro
+    init: true
+    mem_limit: 3072m
+
 volumes:
+  dagster_home:
   checkpoints:
   objects:
   catalog:

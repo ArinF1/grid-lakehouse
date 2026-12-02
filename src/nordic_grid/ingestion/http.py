@@ -26,7 +26,9 @@ def retry_delay(header: str | None, attempt: int) -> float:
     return max(delay, seconds)
 
 
-def get(client: httpx.Client, url: str, params: dict[str, str]) -> httpx.Response:
+def get(
+    client: httpx.Client, url: str, params: dict[str, str], *, accepted_status: int | None = None
+) -> httpx.Response:
     for attempt in range(4):
         try:
             response = client.get(url, params=params, timeout=20)
@@ -35,7 +37,7 @@ def get(client: httpx.Client, url: str, params: dict[str, str]) -> httpx.Respons
                 raise SourceError("source transport failed after four attempts") from None
             time.sleep(2**attempt)
             continue
-        if response.is_success:
+        if response.is_success or response.status_code == accepted_status:
             return response
         if response.status_code not in (408, 429, 500, 502, 503, 504) or attempt == 3:
             raise SourceError(f"source returned HTTP {response.status_code}")

@@ -7,7 +7,7 @@ nordic_grid:
       host: spark-iceberg
       port: 10000
       user: dbt
-      schema: gold
+      schema: "{{ env_var('GRID_REPLAY_GOLD', 'gold') }}"
       threads: 1
       connect_retries: 3
       connect_timeout: 5

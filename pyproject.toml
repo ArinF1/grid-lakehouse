@@ -13,7 +13,9 @@ build-backend = "uv_build"
 module-name = "nordic_grid"
 
 [dependency-groups]
+dagster = ["dagster-webserver==1.13.31"]
 dev = [
+    { include-group = "dagster" },
     "ruff>=0.11,<1",
     "mypy>=1.15,<2",
     "pytest>=8.3,<10",

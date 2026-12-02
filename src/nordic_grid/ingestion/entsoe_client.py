@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from io import BytesIO
-from xml.etree.ElementTree import Element
+from xml.etree.ElementTree import Element, ParseError
 from zipfile import ZipFile, is_zipfile
 
 import httpx
@@ -47,6 +47,14 @@ DOCUMENTS = {
 
 class PublicationAheadOfReceipt(SourceError):
     """A fresh response can resolve a subsecond difference between server and client clocks."""
+
+
+def no_matching_data(doc: Element) -> bool:
+    return (
+        doc.tag.rsplit("}", 1)[-1] == "Acknowledgement_MarketDocument"
+        and doc.findtext("{*}Reason/{*}code") == "999"
+        and (doc.findtext("{*}Reason/{*}text") or "").lower().startswith("no matching data")
+    )
 
 
 def documents(content: bytes) -> Iterator[bytes]:
@@ -137,6 +145,8 @@ def parse_document(
     for node in doc.iter():
         node.tag = node.tag.rsplit("}", 1)[-1]
     if doc.tag == "Acknowledgement_MarketDocument":
+        if no_matching_data(doc):
+            return
         raise SourceError(f"ENTSO-E acknowledgement code {doc.findtext('Reason/code', 'unknown')}")
     if required(doc, "type") != DOCUMENTS[product]:
         raise SourceError("unexpected ENTSO-E document type")
@@ -253,8 +263,15 @@ def fetch(
         raise ValueError("ENTSOE_API_KEY is required for live mode")
     params["securityToken"] = settings.entsoe_api_key.get_secret_value()
     for attempt in range(3):
-        response = get(client, "https://web-api.tp.entsoe.eu/api", params)
+        response = get(client, "https://web-api.tp.entsoe.eu/api", params, accepted_status=400)
         received = datetime.now(UTC)
+        if response.status_code == 400:
+            try:
+                if no_matching_data(fromstring(response.content, forbid_dtd=True)):
+                    return []
+            except ParseError:
+                pass
+            raise SourceError("source returned HTTP 400")
         try:
             return [
                 record

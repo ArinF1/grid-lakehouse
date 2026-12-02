@@ -4,3 +4,11 @@
 !docker/
 docker/*
 !docker/Dockerfile
+!dagster_project/
+dagster_project/*
+!dagster_project/Dockerfile
+!dagster_project/dagster.yaml
+!dbt_project/
+dbt_project/*
+!dbt_project/pyproject.toml
+!dbt_project/uv.lock
