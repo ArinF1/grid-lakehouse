@@ -1,0 +1,154 @@
+{
+  "table": "grid.bench_silver_e0b294626199451d92ae0e207ff84e61.assertions",
+  "delivery_hours": 24,
+  "hourly_merges": 28,
+  "spark_version": "3.5.5",
+  "master": "local[2]",
+  "shuffle_partitions": "4",
+  "warmups_per_query": 3,
+  "measured_per_query": 9,
+  "before": {
+    "records": 384,
+    "active_files": 28,
+    "total_bytes": 164864,
+    "file_bytes": {
+      "min": 4777,
+      "median": 6052.0,
+      "max": 6071
+    },
+    "query_ms": {
+      "delivery_hour": {
+        "median": 222.96984299998712,
+        "samples": [
+          253.02723100003277,
+          242.3758810000436,
+          223.96716100001868,
+          215.30824499996015,
+          222.96984299998712,
+          233.65397499992469,
+          200.54411099999925,
+          193.18629099996087,
+          204.42676599998322
+        ]
+      },
+      "daily_mean": {
+        "median": 351.1553929999991,
+        "samples": [
+          356.0279980000587,
+          403.5128660000282,
+          384.45295100007115,
+          351.1553929999991,
+          339.68594999998913,
+          329.35833999999886,
+          312.4756500000103,
+          292.42508400000133,
+          383.805749999965
+        ]
+      }
+    },
+    "query_results": {
+      "delivery_hour": [
+        {
+          "event_start_utc": "2026-01-01 12:00:00",
+          "value": "276.000000000000"
+        },
+        {
+          "event_start_utc": "2026-01-01 12:15:00",
+          "value": "277.000000000000"
+        },
+        {
+          "event_start_utc": "2026-01-01 12:30:00",
+          "value": "278.000000000000"
+        },
+        {
+          "event_start_utc": "2026-01-01 12:45:00",
+          "value": "279.000000000000"
+        }
+      ],
+      "daily_mean": [
+        {
+          "bidding_zone": "SE3",
+          "mean_mw": "275.5000000000000000"
+        }
+      ]
+    }
+  },
+  "after": {
+    "records": 384,
+    "active_files": 1,
+    "total_bytes": 24817,
+    "file_bytes": {
+      "min": 24817,
+      "median": 24817,
+      "max": 24817
+    },
+    "query_ms": {
+      "delivery_hour": {
+        "median": 223.72036899992054,
+        "samples": [
+          248.62100600000758,
+          228.75107199990907,
+          237.27679199998875,
+          197.60006299998167,
+          194.5076169999993,
+          188.84167100009108,
+          228.9085410000098,
+          223.72036899992054,
+          180.57399899998927
+        ]
+      },
+      "daily_mean": {
+        "median": 194.26796599998397,
+        "samples": [
+          194.26796599998397,
+          196.83998000004976,
+          164.55360299994481,
+          165.11586800004352,
+          207.3582839999517,
+          182.02042999996593,
+          209.014543999956,
+          199.22478500006946,
+          140.89731599995048
+        ]
+      }
+    },
+    "query_results": {
+      "delivery_hour": [
+        {
+          "event_start_utc": "2026-01-01 12:00:00",
+          "value": "276.000000000000"
+        },
+        {
+          "event_start_utc": "2026-01-01 12:15:00",
+          "value": "277.000000000000"
+        },
+        {
+          "event_start_utc": "2026-01-01 12:30:00",
+          "value": "278.000000000000"
+        },
+        {
+          "event_start_utc": "2026-01-01 12:45:00",
+          "value": "279.000000000000"
+        }
+      ],
+      "daily_mean": [
+        {
+          "bidding_zone": "SE3",
+          "mean_mw": "275.5000000000000000"
+        }
+      ]
+    }
+  },
+  "rewrite_seconds": 0.9115700879999622,
+  "rewrite": {
+    "rewritten_data_files_count": 28,
+    "added_data_files_count": 1,
+    "rewritten_bytes_count": 164864,
+    "failed_data_files_count": 0
+  },
+  "thrift_assertions_sha256": {
+    "before": "94a7fe1da8a8803e8df96209312f8f30a1100c7add8608b58633336afafc8c85",
+    "after": "94a7fe1da8a8803e8df96209312f8f30a1100c7add8608b58633336afafc8c85"
+  },
+  "thrift_forecast_intervals_checked_per_phase": 96
+}

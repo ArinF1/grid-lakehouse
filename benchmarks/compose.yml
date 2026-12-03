@@ -1,0 +1,19 @@
+# Overlay for the root Compose file. Keep default resources scoped to this project.
+name: grid-compaction
+
+networks:
+  default:
+    internal: true
+
+services:
+  minio:
+    ports: !reset []
+  iceberg-rest:
+    ports: !reset []
+  spark-iceberg:
+    ports: !reset []
+  silver:
+    volumes:
+      - ./benchmarks/compaction.py:/opt/grid/compaction.py:ro
+      - ./dbt_project/models:/opt/grid/models:ro
+      - ./benchmarks/results:/opt/grid/results

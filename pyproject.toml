@@ -34,7 +34,7 @@ select = ["E", "F", "I", "B", "UP"]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["src", "docker"]
+files = ["src", "docker", "benchmarks"]
 platform = "linux"
 
 [tool.pytest.ini_options]

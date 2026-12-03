@@ -182,6 +182,38 @@ docker compose run --rm --no-deps -T --entrypoint /opt/grid/.venv/bin/python -e 
 
 The check runs both partitioned jobs in temporary replay namespaces, injects fixed arrivals, queries Gold over Thrift before and after the delayed actual, repeats reconciliation, and checks the Silver hashes. It removes its temporary tables afterward.
 
+## Benchmark hourly Iceberg compaction (Phase 6)
+
+From the repository root in PowerShell, start Docker Desktop's Linux engine. This benchmark was tested with Compose 5.0.1. The commands start a separate local project with its own REST catalog, MinIO warehouse and writer lock. It uses the checked-in local MinIO defaults and an internal Docker network. Each run creates fresh Bronze and Silver namespaces.
+
+```powershell
+$bench = @('compose', '--env-file', '.env.example', '-p', 'grid-compaction', '-f', 'docker-compose.yml', '-f', 'benchmarks/compose.yml')
+docker @bench up -d --build spark-iceberg
+if ($LASTEXITCODE) { throw 'Benchmark stack failed to start' }
+docker @bench run --rm --no-deps -T silver compaction.py
+if ($LASTEXITCODE) { throw 'Compaction benchmark failed' }
+```
+
+The fixture covers 24 delivery hours in SE3. Both production writers merge each nonempty UTC receipt hour in order. Spark measures Silver before and after a single Iceberg bin-pack rewrite. Each phase alternates the same delivery-hour read and daily mean, discards three warm-ups per query, and records nine timed SQL executions through collection. Spark Thrift independently checks every assertion and runs the two Gold forecast model queries against each layout. A successful run prints its JSON filename.
+
+Inspect the newest completed run, including individual timings in milliseconds and the compacted table's active files.
+
+```powershell
+$file = Get-ChildItem .\benchmarks\results\*.json | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$result = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json
+$result | ConvertTo-Json -Depth 10
+docker @bench exec -T spark-iceberg /opt/spark/bin/beeline -u jdbc:hive2://localhost:10000/default --outputformat=tsv2 -e "SELECT file_path, record_count, file_size_in_bytes FROM $($result.table).files WHERE content = 0"
+```
+
+After inspecting the results, remove the containers, network and volumes belonging to the dedicated `grid-compaction` project. This removes tables from all runs in that project. The JSON reports stay on the host. To delete just the inspected report, use the second command.
+
+```powershell
+docker @bench --profile jobs down --volumes
+Remove-Item -LiteralPath $file.FullName
+```
+
+The measured file counts, query times and decision on scheduling compaction are in the [architecture notes](ARCHITECTURE.md#hourly-compaction-benchmark).
+
 ## Sources
 
 - **SvK.** `fetch_reserves(client, zone)` iterates the zonal mFRR capacity dataset in bounded pages. Compatible zonal reserve resources can be selected by ID. Each typed row exposes price, volume and source units. The dataset omits publication time and interval end. To convert a row, supply verified publication time, duration and market stage to `row.records(...)`. Raw rows remain inspectable when that metadata is unavailable. [SvK API guide](https://data.svk.se/blog/api_guide)

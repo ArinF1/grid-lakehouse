@@ -31,3 +31,22 @@ Settlement categories and directions remain separate. The border report compares
 **Scheduling.** The local Dagster daemon and webserver share a named home volume for SQLite run history, schedule state and compute logs. Both jobs use UTC hourly partition keys. At :45 the capture job requests the next hour's SE3 forecast. At :15 reconciliation requests the previous hour's actual and market inputs. Each job calls the ENTSO-E adapter and runs the existing batch and history merges in one Spark application against `bronze_live` and `silver_live`. Reconciliation then runs the live dbt build. Operators can submit the same partition again for delayed publications. The local queue runs one job at a time, and the Spark writers share the existing volume-backed lock. The Dagster build uses the Spark base image and a separate locked dbt environment. The root build context allowlists dependency and image configuration files. Compose supplies the ENTSO-E token at runtime and the reader omits request URLs from logs.
 
 **Local footprint.** Thrift runs in `local[2]` mode. The standalone Spark jobs use the same image, REST catalog and MinIO warehouse, with a 1536 MiB container limit per job. The optional Dagster service has a 3072 MiB limit including its Spark driver. Thrift startup ensures the Iceberg namespace `grid.default` exists for the first JDBC session. The REST service keeps catalog pointers in SQLite. Named volumes persist objects, catalog state, broker data and streaming checkpoints across restarts. Host ports bind to loopback.
+
+## Hourly compaction benchmark
+
+Phase 6 measures the unpartitioned Silver assertion table used by Gold. Each run generates 96 quarter-hour SE3 wind intervals on 2026-01-01. Receipts begin before the first delivery and continue after the last, giving 28 hourly batches. The existing Bronze and Silver writers commit each batch. The benchmark then runs one default bin-pack `grid.system.rewrite_data_files` on Silver. File counts and bytes cover the current snapshot's data files. Older snapshots can retain the original files on disk. [Iceberg rewrite procedure](https://iceberg.apache.org/docs/1.8.1/spark-procedures/#rewrite_data_files)
+
+The selective query reads four actuals from one delivery hour. The aggregate computes mean actual generation across all 96 intervals. Both execute in the same Spark 3.5.5 session with two local threads, four shuffle partitions, UTC and catalog caching disabled. Wall-clock timings include SQL planning, execution and collection. Each phase alternates the queries, warms each three times, then takes the median of nine repetitions. These are warm reads on local Docker storage.
+
+| Silver measurement | Run 1 before | Run 1 after | Run 2 before | Run 2 after |
+|---|---:|---:|---:|---:|
+| Stored assertions | 384 | 384 | 384 | 384 |
+| Active data files | 28 | 1 | 28 | 1 |
+| Total active data bytes | 164,864 | 24,791 | 164,864 | 24,817 |
+| File bytes, min / median / max | 4,777 / 6,052 / 6,071 | 24,791 each | 4,777 / 6,052 / 6,071 | 24,817 each |
+| Delivery-hour query median (ms) | 206.7 | 122.2 | 223.0 | 223.7 |
+| Daily mean query median (ms) | 305.3 | 102.3 | 351.2 | 194.3 |
+
+Both runs eliminated 27 of 28 active files (96.4%) and about 85% of active bytes. The rewrites took 1.156 s and 0.912 s. The daily aggregate saved 203 ms and 157 ms per execution, enough to recover the rewrite time after about six similar reads in either run. The selective query saved 84 ms in the first run and was effectively flat in the second. Its timing gain is too noisy to count on. Automatic compaction stays disabled. A manual rewrite pays for itself on this fixture when the compacted data sees repeated broad reads. Choosing a schedule requires the live read frequency and time saved by its actual queries. [Run 1 samples](benchmarks/reference/run-1.json) · [Run 2 samples](benchmarks/reference/run-2.json)
+
+Through a separate Spark Thrift server, the benchmark compares every stored field against the deterministic input before and after the rewrite, including each hash and receipt timestamp. It also executes the repository's `market_inputs` and `generation_forecast_error` SQL against each layout. The forecast must be published **and** received by delivery start. At 00:00 UTC, the on-time forecast is 234 MW. A 284 MW publication from 23:59 arrived at 00:02, and a 324 MW forecast was published after delivery started. The delayed actual is 228 MW, giving **−6 MW** in both layouts.

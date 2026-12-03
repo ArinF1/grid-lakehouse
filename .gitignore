@@ -18,3 +18,4 @@ dbt_project/logs/
 dbt_project/.user.yml
 *.egg-info/
 .coverage
+benchmarks/results/
