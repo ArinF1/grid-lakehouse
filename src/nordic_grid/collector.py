@@ -14,10 +14,11 @@ if TYPE_CHECKING:
     from _typeshed.wsgi import StartResponse, WSGIEnvironment
 
 
-def collect(stage: str, tick: datetime) -> None:
+def collect(stage: str, tick: datetime, *, early: bool = False) -> None:
     forecast = stage == "forecast"
     hour = tick.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1 if forecast else -1)
-    name = f"captures/{hour:%Y%m%dT%H}-{stage}-{tick:%Y%m%dT%H%M%S%f}.jsonl"
+    kind = f"early-{stage}" if early else stage
+    name = f"captures/{hour:%Y%m%dT%H}-{kind}-{tick:%Y%m%dT%H%M%S%f}.jsonl"
     blob = storage.Client().bucket(os.environ["CAPTURE_BUCKET"]).blob(name)
     records = list(live_records(hour, FORECAST if forecast else AFTER_DELIVERY))
     if forecast and not records:
@@ -39,17 +40,23 @@ def app(environ: "WSGIEnvironment", start_response: "StartResponse") -> list[byt
     if environ.get("REQUEST_METHOD") != "POST" or path not in ("/forecast", "/actual"):
         start_response("404 Not Found", [])
         return []
+    now = datetime.now(UTC)
+    stamp = environ.get("HTTP_X_CLOUDSCHEDULER_SCHEDULETIME", "")
     try:
         # Scheduler keeps this timestamp stable on retries across the UTC hour boundary.
-        tick = as_utc(datetime.fromisoformat(environ.get("HTTP_X_CLOUDSCHEDULER_SCHEDULETIME", "")))
+        tick = as_utc(datetime.fromisoformat(stamp))
     except ValueError:
+        print(f"Invalid Scheduler timestamp (present={bool(stamp)})", flush=True)
         start_response("400 Bad Request", [])
         return []
-    if not -timedelta(minutes=1) <= datetime.now(UTC) - tick <= timedelta(days=1):
+    # "Run now" can dispatch the next hourly tick ahead of its scheduled time.
+    # Store previews separately so a preview cannot suppress the regular capture.
+    if not -timedelta(minutes=61) <= now - tick <= timedelta(days=1):
+        print(f"Scheduler timestamp outside capture window: {tick.isoformat()}", flush=True)
         start_response("400 Bad Request", [])
         return []
     try:
-        collect(path[1:], tick)
+        collect(path[1:], tick, early=tick > now)
     except Exception as exc:
         # A provider exception may contain a request URL. Log only the safe error type.
         print(f"Capture failed: {path} {tick.isoformat()} {type(exc).__name__}", flush=True)

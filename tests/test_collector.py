@@ -49,3 +49,19 @@ def test_http_capture_requires_valid_scheduler_time_and_retries_source_failure()
     with patch.object(collector, "collect", side_effect=RuntimeError("upstream")):
         collector.app(request, response)
     assert response.call_args.args[0] == "503 Service Unavailable"
+
+
+def test_forced_execution_preserves_the_upcoming_scheduled_partition():
+    response = Mock()
+    tick = datetime.now(UTC) + timedelta(minutes=45)
+    with patch.object(collector, "collect") as collect:
+        collector.app(
+            {
+                "PATH_INFO": "/actual",
+                "REQUEST_METHOD": "POST",
+                "HTTP_X_CLOUDSCHEDULER_SCHEDULETIME": tick.isoformat(),
+            },
+            response,
+        )
+    collect.assert_called_once_with("actual", tick, early=True)
+    assert response.call_args.args[0] == "204 No Content"

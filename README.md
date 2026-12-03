@@ -25,7 +25,7 @@ foreach ($job in 'grid-forecast','grid-actual') {
 }
 ```
 
-Use `resume` in place of `pause` to restart collection. To test a single capture, run `gcloud scheduler jobs run grid-forecast --project=$project --location=us-central1` and check for the resulting object. A source outage or missing forecast fails the request and permits one retry. Cloud Run and Scheduler logs record the outcome. The service uses a Secret Manager version for the ENTSO-E token and a runtime identity with bucket object-creation permission.
+Use `resume` in place of `pause` to restart collection. To test a single capture, run `gcloud scheduler jobs run grid-forecast --project=$project --location=us-central1` and check for the resulting object. Scheduler can send the next cron timestamp on a forced run. The collector uses that tick's delivery partition and saves early captures separately so the regular tick can record an updated forecast. Both store the real response receipt. A source outage or missing forecast fails the request and permits one retry. Cloud Run and Scheduler logs record the outcome. The service uses a Secret Manager version for the ENTSO-E token and a runtime identity with bucket object-creation permission.
 
 Cloud Run uses request-based billing, zero idle instances, at most one instance, 0.25 vCPU and 256 MiB. The project has a 10 SEK monthly billing alert. Actual charges depend on usage and free allowances shared across the billing account. The registry cleanup policy keeps two recent releases. Stored snapshots accumulate until removed by the operator.
 
