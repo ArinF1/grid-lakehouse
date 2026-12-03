@@ -4,6 +4,9 @@ Phase 1 supplies the source adapters, a shared assertion contract and a local Sp
 
 ```mermaid
 flowchart LR
+    H["GCP Scheduler · :45 and :15 UTC"] --> U["Cloud Run · validated ENTSO-E assertions"]
+    U --> O["Private Cloud Storage · one snapshot per tick"]
+    O -->|local Dagster import| B
     D["Dagster · UTC delivery hour"] -->|fetch live inputs| A
     A["SvK · SMHI · ENTSO-E or replay"] --> C["Python · validated UTC assertions"]
     C -->|batch| B["Bronze · source assertions"]

@@ -79,6 +79,26 @@ def reconcile_delivery() -> None:
     rebuild_gold(refresh())
 
 
+@dg.op(out=dg.Out(dg.Nothing))
+def import_snapshots() -> None:
+    if not any(Path("/captures").glob("*.jsonl")):
+        raise RuntimeError("No downloaded cloud captures")
+    run_command(
+        "/opt/spark/bin/spark-submit",
+        "--driver-memory",
+        "768m",
+        "/opt/grid/docker/merge_hour.py",
+        "/captures/*.jsonl",
+        BRONZE,
+        SILVER,
+    )
+
+
+@dg.job(executor_def=dg.in_process_executor)
+def import_cloud_captures() -> None:
+    rebuild_gold(import_snapshots())
+
+
 @dg.schedule(job=capture_forecast, cron_schedule="45 * * * *", execution_timezone="UTC")
 def forecast_schedule(context: dg.ScheduleEvaluationContext) -> dg.RunRequest:
     delivery = context.scheduled_execution_time + timedelta(hours=1)
@@ -92,6 +112,6 @@ def reconciliation_schedule(context: dg.ScheduleEvaluationContext) -> dg.RunRequ
 
 
 defs = dg.Definitions(
-    jobs=[capture_forecast, reconcile_delivery],
+    jobs=[capture_forecast, reconcile_delivery, import_cloud_captures],
     schedules=[forecast_schedule, reconciliation_schedule],
 )

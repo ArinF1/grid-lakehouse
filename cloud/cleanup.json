@@ -1,0 +1,4 @@
+[
+  {"name":"old-images","action":{"type":"Delete"},"condition":{"tagState":"any","olderThan":"86400s"}},
+  {"name":"keep-two-releases","action":{"type":"Keep"},"mostRecentVersions":{"keepCount":2}}
+]

@@ -1,4 +1,4 @@
-name: Phase 1
+name: Verify and deploy collector
 on: [push, pull_request]
 permissions:
   contents: read
@@ -15,3 +15,52 @@ jobs:
           version: "0.11.21"
       - run: uv python install 3.12
       - run: make setup check
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build dagster
+      - run: docker compose up -d spark-iceberg
+      - name: Verify Spark and dbt with deterministic arrivals
+        run: docker compose run --rm --no-deps -T --entrypoint /opt/grid/.venv/bin/python -e ENTSOE_API_KEY= dagster /opt/grid/docker/e2e_dagster.py
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'ArinF1/grid-lakehouse'
+    needs: [verify, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: collector-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE: us-central1-docker.pkg.dev/nordic-grid-arin-collector/collector/grid
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and boot the collector without credentials
+        run: |
+          docker build -f cloud/Dockerfile -t "$IMAGE:$GITHUB_SHA" .
+          docker run -d --name smoke -p 127.0.0.1:8080:8080 "$IMAGE:$GITHUB_SHA"
+          for attempt in {1..20}; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/forecast || true)
+            if [ "$status" = 400 ]; then exit 0; fi
+            sleep 1
+          done
+          docker logs smoke
+          exit 1
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: projects/924560240610/locations/global/workloadIdentityPools/github/providers/main
+          service_account: release@nordic-grid-arin-collector.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Publish and deploy the tested digest
+        run: |
+          gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+          docker push "$IMAGE:$GITHUB_SHA"
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            gcloud run services update grid-collector --image="$digest" --region=us-central1 --project=nordic-grid-arin-collector --quiet
+          fi

@@ -13,8 +13,10 @@ build-backend = "uv_build"
 module-name = "nordic_grid"
 
 [dependency-groups]
+collector = ["google-cloud-storage>=3.1,<4", "gunicorn>=23,<30"]
 dagster = ["dagster-webserver==1.13.31"]
 dev = [
+    { include-group = "collector" },
     { include-group = "dagster" },
     "ruff>=0.11,<1",
     "mypy>=1.15,<2",

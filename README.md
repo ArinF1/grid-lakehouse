@@ -2,6 +2,35 @@
 
 A Swedish electricity market lakehouse. Bronze collects source assertions, Silver preserves their revision history, and Gold turns that history into reports on forecast error, imbalance settlements and price differences across borders. [Architecture and revision contract](ARCHITECTURE.md)
 
+## Deployed GCP collector
+
+The private Cloud Run service `grid-collector` in project `nordic-grid-arin-collector`, region `us-central1`, collects live data while your computer is off. Cloud Scheduler calls it at :45 UTC for the upcoming SE3 forecast and at :15 UTC for the previous hour's actual and market inputs. Each successful tick writes one JSONL object to `gs://nordic-grid-arin-collector-captures/captures/`. A conditional create protects the first successful snapshot of a tick. The adapter timestamps each source response on receipt. Importing it days later preserves that receipt.
+
+To catch up local reports, start Docker Desktop and run this in PowerShell from the repository root with the signed-in gcloud account that can read the bucket:
+
+```powershell
+.\cloud\import.ps1
+```
+
+The script syncs new objects to the ignored `.cloud-captures` folder, starts local Spark and runs the Dagster `import_cloud_captures` job. It validates the downloaded records and merges them into live Bronze and Silver, then rebuilds live Gold. Rerunning the import matches existing assertion hashes. Use the Phase 5 SQL commands below to inspect Silver and Gold. Local collection schedules can stay paused. For newly published settlements, the existing manual reconciliation job can revisit an older partition.
+
+Inspect or pause both cloud schedules without changing your active gcloud project:
+
+```powershell
+$project = 'nordic-grid-arin-collector'
+gcloud scheduler jobs list --project=$project --location=us-central1
+gcloud storage ls "gs://nordic-grid-arin-collector-captures/captures/"
+foreach ($job in 'grid-forecast','grid-actual') {
+    gcloud scheduler jobs pause $job --project=$project --location=us-central1
+}
+```
+
+Use `resume` in place of `pause` to restart collection. To test a single capture, run `gcloud scheduler jobs run grid-forecast --project=$project --location=us-central1` and check for the resulting object. A source outage or missing forecast fails the request and permits one retry. Cloud Run and Scheduler logs record the outcome. The service uses a Secret Manager version for the ENTSO-E token and a runtime identity with bucket object-creation permission.
+
+Cloud Run uses request-based billing, zero idle instances, at most one instance, 0.25 vCPU and 256 MiB. The project has a 10 SEK monthly billing alert. Actual charges depend on usage and free allowances shared across the billing account. The registry cleanup policy keeps two recent releases. Stored snapshots accumulate until removed by the operator.
+
+GitHub Actions runs Ruff, strict mypy, pytest and the Docker Dagster/Spark/dbt fixture check. A successful push to `main` builds and boots the small collector image, authenticates to GCP via Workload Identity Federation, pushes it to Artifact Registry and updates Cloud Run to that image digest. The trust rule is limited to this repository, workflow and branch. Cloud credentials and the ENTSO-E token are unnecessary for pull requests.
+
 ## Run locally
 
 From the repository root, with uv and Docker Compose installed and the Linux Docker engine running:

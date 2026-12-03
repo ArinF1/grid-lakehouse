@@ -1,4 +1,6 @@
 .env
+.cloud-captures/
+gha-creds-*.json
 .env.*
 !.env.example
 .aws/
