@@ -7,4 +7,4 @@ RUN uv sync --locked --no-dev --group collector --no-install-project --no-cache
 COPY src/ src/
 ENV PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 REPLAY_MODE=false
 USER 65532:65532
-ENTRYPOINT ["/app/.venv/bin/gunicorn", "--bind=0.0.0.0:8080", "--no-control-socket", "--workers=1", "--timeout=110", "nordic_grid.collector:app"]
+ENTRYPOINT ["/app/.venv/bin/gunicorn", "--bind=0.0.0.0:8080", "--no-control-socket", "--workers=1", "--timeout=285", "nordic_grid.collector:app"]

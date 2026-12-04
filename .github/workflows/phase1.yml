@@ -62,5 +62,5 @@ jobs:
           digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
           head=$(git ls-remote origin refs/heads/main | cut -f1)
           if [ "$head" = "$GITHUB_SHA" ]; then
-            gcloud run services update grid-collector --image="$digest" --region=us-central1 --project=nordic-grid-arin-collector --quiet
+            gcloud run services update grid-collector --image="$digest" --timeout=290s --region=us-central1 --project=nordic-grid-arin-collector --quiet
           fi
